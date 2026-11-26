@@ -1,37 +1,31 @@
-// A tiny seeded generator, written for this game so every run with the
-// same seed builds the same valley, the same rings and the same weather.
-export function makeRng(seed) {
-  let state = (seed >>> 0) || 1;
-  function next() {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    state >>>= 0;
-    return state / 4294967296;
-  }
-  function range(min, max) {
-    return min + next() * (max - min);
-  }
-  function pick(list) {
-    return list[Math.floor(next() * list.length) % list.length];
-  }
-  function int(min, max) {
-    return Math.floor(range(min, max + 1));
-  }
-  return { next, range, pick, int };
-}
+// SKYLINE COURIER — DUSK RUN. v2, written from scratch in this session.
+// random.js — tiny seeded RNG so the course, the clouds and the screenshots
+// are the same every run for the same seed.
+(function () {
+  'use strict';
+  var SKY = globalThis.SKY || (globalThis.SKY = {});
 
-export function clamp(value, min, max) {
-  return value < min ? min : value > max ? max : value;
-}
+  // Mulberry32: small, fast, deterministic.
+  function makeRng(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
 
-export function lerp(a, b, t) {
-  return a + (b - a) * t;
-}
+  // Deterministic pick from an array.
+  function pick(rng, arr) {
+    return arr[Math.floor(rng() * arr.length)];
+  }
 
-export function wrapAngle(degrees) {
-  let d = degrees % 360;
-  if (d > 180) d -= 360;
-  if (d < -180) d += 360;
-  return d;
-}
+  // Deterministic range.
+  function range(rng, lo, hi) {
+    return lo + rng() * (hi - lo);
+  }
+
+  SKY.rng = { makeRng: makeRng, pick: pick, range: range };
+})();

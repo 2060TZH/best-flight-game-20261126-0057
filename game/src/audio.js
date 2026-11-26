@@ -1,98 +1,152 @@
-// Synthesised sound only: an engine hum, wind, a ring chime and a
-// crash thud, all made with WebAudio oscillators and noise. No files.
-export function createAudio() {
-  let ctx = null;
-  let engineOsc = null;
-  let engineGain = null;
-  let windGain = null;
-  let muted = false;
+// SKYLINE COURIER — DUSK RUN. v2, written from scratch in this session.
+// audio.js — everything is synthesised with WebAudio: no sound files.
+(function () {
+  'use strict';
+  var SKY = globalThis.SKY || (globalThis.SKY = {});
 
-  function ensure() {
-    if (ctx) return ctx;
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      ctx = new AC();
-      engineOsc = ctx.createOscillator();
-      engineOsc.type = "sawtooth";
-      engineOsc.frequency.value = 52;
-      const filter = ctx.createBiquadFilter();
-      filter.type = "lowpass";
-      filter.frequency.value = 420;
-      engineGain = ctx.createGain();
-      engineGain.gain.value = 0;
-      engineOsc.connect(filter);
-      filter.connect(engineGain);
-      engineGain.connect(ctx.destination);
-      engineOsc.start();
-      const buffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
-      const noise = ctx.createBufferSource();
-      noise.buffer = buffer;
-      noise.loop = true;
-      const windFilter = ctx.createBiquadFilter();
-      windFilter.type = "bandpass";
-      windFilter.frequency.value = 700;
-      windGain = ctx.createGain();
-      windGain.gain.value = 0;
-      noise.connect(windFilter);
-      windFilter.connect(windGain);
-      windGain.connect(ctx.destination);
-      noise.start();
-    } catch {
-      ctx = null;
-    }
-    return ctx;
-  }
+  function createAudio() {
+    var api = { muted: false, ctx: null, engine: null, wind: null, master: null };
 
-  function tone(freq, seconds, type, volume, when) {
-    if (!ensure() || muted) return;
-    const start = ctx.currentTime + (when || 0);
-    const osc = ctx.createOscillator();
-    osc.type = type || "sine";
-    osc.frequency.value = freq;
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(volume || 0.12, start + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, start + seconds);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(start);
-    osc.stop(start + seconds + 0.05);
-  }
-
-  return {
-    unlock() {
-      ensure();
-      if (ctx && ctx.state === "suspended") ctx.resume();
-    },
-    engine(speed, throttle, flying) {
-      if (!ensure() || muted || !flying) {
-        if (engineGain) engineGain.gain.value = 0;
-        if (windGain) windGain.gain.value = 0;
-        return;
+    function ensure() {
+      if (api.ctx) {
+        if (api.ctx.state === 'suspended') api.ctx.resume();
+        return true;
       }
-      engineOsc.frequency.value = 42 + speed * 0.55 + throttle * 18;
-      engineGain.gain.value = 0.035 + throttle * 0.035;
-      windGain.gain.value = Math.min(0.09, speed * 0.00045);
-    },
-    ring() {
-      tone(660, 0.5, "sine", 0.14, 0);
-      tone(990, 0.6, "sine", 0.12, 0.09);
-      tone(1320, 0.4, "sine", 0.08, 0.18);
-    },
-    crash() {
-      tone(70, 0.5, "sine", 0.22, 0);
-      tone(48, 0.7, "triangle", 0.18, 0.05);
-    },
-    win() {
-      tone(523, 0.4, "sine", 0.12, 0);
-      tone(659, 0.4, "sine", 0.12, 0.12);
-      tone(784, 0.7, "sine", 0.14, 0.24);
-    },
-    toggleMute() {
-      muted = !muted;
-      return muted;
-    },
-  };
-}
+      var AC = (typeof window !== 'undefined') && (window.AudioContext || window.webkitAudioContext);
+      if (!AC) return false;
+      try {
+        api.ctx = new AC();
+      } catch (e) {
+        return false;
+      }
+      api.master = api.ctx.createGain();
+      api.master.gain.value = 0.5;
+      api.master.connect(api.ctx.destination);
+
+      // Engine: two detuned saws through a lowpass, pitch follows throttle.
+      var osc1 = api.ctx.createOscillator();
+      osc1.type = 'sawtooth';
+      osc1.frequency.value = 52;
+      var osc2 = api.ctx.createOscillator();
+      osc2.type = 'sawtooth';
+      osc2.frequency.value = 78;
+      var lp = api.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 320;
+      var eg = api.ctx.createGain();
+      eg.gain.value = 0.0;
+      osc1.connect(lp);
+      osc2.connect(lp);
+      lp.connect(eg);
+      eg.connect(api.master);
+      osc1.start();
+      osc2.start();
+      api.engine = { osc1: osc1, osc2: osc2, lp: lp, gain: eg };
+
+      // Wind: looped noise through a bandpass, gain follows speed.
+      var len = api.ctx.sampleRate * 2;
+      var buf = api.ctx.createBuffer(1, len, api.ctx.sampleRate);
+      var data = buf.getChannelData(0);
+      for (var i = 0; i < len; i += 1) data[i] = Math.random() * 2 - 1;
+      var src = api.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      var bp = api.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 700;
+      bp.Q.value = 0.6;
+      var wg = api.ctx.createGain();
+      wg.gain.value = 0.0;
+      src.connect(bp);
+      bp.connect(wg);
+      wg.connect(api.master);
+      src.start();
+      api.wind = { gain: wg, filter: bp };
+
+      return true;
+    }
+
+    // Call every frame with the live flight state.
+    function update(state) {
+      if (!api.ctx || api.muted) return;
+      var t = api.ctx.currentTime;
+      var thr = state ? state.throttle : 0;
+      var spd = state ? state.speed : 0;
+      if (api.engine) {
+        var f = 46 + thr * 66 + spd * 0.12;
+        api.engine.osc1.frequency.setTargetAtTime(f, t, 0.08);
+        api.engine.osc2.frequency.setTargetAtTime(f * 1.5 + 3, t, 0.08);
+        api.engine.lp.frequency.setTargetAtTime(240 + thr * 700, t, 0.1);
+        api.engine.gain.gain.setTargetAtTime(state && !state.over ? 0.05 + thr * 0.075 : 0.0, t, 0.1);
+      }
+      if (api.wind) {
+        api.wind.gain.gain.setTargetAtTime(Math.max(0, (spd - 60) / 200) * 0.12, t, 0.15);
+        api.wind.filter.frequency.setTargetAtTime(500 + spd * 4, t, 0.15);
+      }
+    }
+
+    function tone(freq, dur, type, vol, when) {
+      if (!api.ctx || api.muted) return;
+      var t = api.ctx.currentTime + (when || 0);
+      var o = api.ctx.createOscillator();
+      o.type = type || 'sine';
+      o.frequency.value = freq;
+      var g = api.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol || 0.18, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g);
+      g.connect(api.master);
+      o.start(t);
+      o.stop(t + dur + 0.05);
+    }
+
+    function ring() {
+      tone(880, 0.35, 'sine', 0.22, 0);
+      tone(1318, 0.4, 'sine', 0.16, 0.07);
+    }
+
+    function near() {
+      tone(660, 0.2, 'sine', 0.14, 0);
+    }
+
+    function crash() {
+      if (!api.ctx || api.muted) return;
+      var t = api.ctx.currentTime;
+      var len = api.ctx.sampleRate * 0.5;
+      var buf = api.ctx.createBuffer(1, len, api.ctx.sampleRate);
+      var data = buf.getChannelData(0);
+      for (var i = 0; i < len; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      var src = api.ctx.createBufferSource();
+      src.buffer = buf;
+      var g = api.ctx.createGain();
+      g.gain.value = 0.5;
+      src.connect(g);
+      g.connect(api.master);
+      src.start(t);
+      tone(55, 0.5, 'sine', 0.4, 0);
+    }
+
+    function win() {
+      var notes = [523, 659, 784, 1047];
+      for (var i = 0; i < notes.length; i += 1) tone(notes[i], 0.5, 'triangle', 0.2, i * 0.13);
+    }
+
+    function toggleMute() {
+      api.muted = !api.muted;
+      if (api.master) api.master.gain.value = api.muted ? 0 : 0.5;
+      return api.muted;
+    }
+
+    api.ensure = ensure;
+    api.update = update;
+    api.ring = ring;
+    api.near = near;
+    api.crash = crash;
+    api.win = win;
+    api.toggleMute = toggleMute;
+    return api;
+  }
+
+  SKY.audio = { createAudio: createAudio };
+})();
