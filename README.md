@@ -1,5 +1,9 @@
 # SKYLINE COURIER — Dusk Run
 
+[![make.fun · best-flight-game-20261126-0057](https://make.fun/badge/best-flight-game-20261126-0057.svg)](https://make.fun/bounty/best-flight-game-20261126-0057?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261126-0057)
+[![rank](https://make.fun/badge/best-flight-game-20261126-0057/2060TZH/best-flight-game-20261126-0057/rank.svg)](https://make.fun/bounty/best-flight-game-20261126-0057/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261126-0057)
+[![reward](https://make.fun/badge/best-flight-game-20261126-0057/2060TZH/best-flight-game-20261126-0057/reward.svg)](https://make.fun/bounty/best-flight-game-20261126-0057?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261126-0057)
+
 An original pseudo-3D flight game for make.fun `best-flight-game-20261126-0057`, written from scratch for the round-2 entry.
 
 Fly a jet down a mountain valley at dusk: take off from the runway, thread all 8 glowing rings in order, climb over the mountain pass, then bring her home onto the landing strip before the 180-second clock runs out. Three lives. Land under 175 kt for the touchdown bonus.
