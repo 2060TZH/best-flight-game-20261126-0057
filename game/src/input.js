@@ -1,100 +1,72 @@
-// SKYLINE COURIER — DUSK RUN. v2, written from scratch in this session.
-// input.js — keyboard + mouse (+ touch) controls, one shared input object.
-(function () {
-  'use strict';
-  var SKY = globalThis.SKY || (globalThis.SKY = {});
+// Keyboard and mouse: the stick. Arrow keys / WASD pitch and bank, Shift /
+// Ctrl throttle, Space start-pause, R restart, H help, M mute. The mouse
+// steers too — hold and drag toward where you want to go.
 
-  function createInput(canvas) {
-    var keys = {};
-    var input = {
-      pitch: 0, turn: 0, throttleUp: false, throttleDown: false, boost: false,
-      mouseX: 0.5, mouseY: 0.5, mouseActive: false,
-      pressed: {}, // edge-triggered keys, consumed by the game loop
-      anyKey: false
-    };
+export function newInput() {
+  return {
+    keys: new Set(),
+    mouseX: 0,
+    mouseY: 0,
+    mouseDown: false,
+    mouseActive: false,
+    pressed: new Set(),
+  };
+}
 
-    function onKeyDown(e) {
-      if (e.repeat) return;
-      keys[e.code] = true;
-      input.pressed[e.code] = true;
-      input.anyKey = true;
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].indexOf(e.code) >= 0) {
-        e.preventDefault();
-      }
+export function attachInput(input, canvas) {
+  window.addEventListener('keydown', (e) => {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
+      e.preventDefault();
     }
+    if (!e.repeat) input.pressed.add(e.key.toLowerCase());
+    input.keys.add(e.key.toLowerCase());
+  });
+  window.addEventListener('keyup', (e) => {
+    input.keys.delete(e.key.toLowerCase());
+  });
+  window.addEventListener('blur', () => input.keys.clear());
+  canvas.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    input.mouseX = (e.clientX - rect.left) / rect.width;
+    input.mouseY = (e.clientY - rect.top) / rect.height;
+    input.mouseActive = true;
+  });
+  canvas.addEventListener('mousedown', () => {
+    input.mouseDown = true;
+    input.pressed.add('click');
+  });
+  window.addEventListener('mouseup', () => {
+    input.mouseDown = false;
+  });
+}
 
-    function onKeyUp(e) {
-      keys[e.code] = false;
-    }
-
-    function poll() {
-      var up = keys['ArrowUp'] || keys['KeyW'];
-      var down = keys['ArrowDown'] || keys['KeyS'];
-      var left = keys['ArrowLeft'] || keys['KeyA'];
-      var right = keys['ArrowRight'] || keys['KeyD'];
-      input.throttleUp = !!(keys['ShiftLeft'] || keys['ShiftRight'] || keys['Equal']);
-      input.throttleDown = !!(keys['ControlLeft'] || keys['ControlRight'] || keys['Minus']);
-      input.boost = !!keys['Space'] && false; // Space is start/pause, never boost
-
-      var pitch = 0;
-      var turn = 0;
-      if (up) pitch += 1;
-      if (down) pitch -= 1;
-      if (left) turn -= 1;
-      if (right) turn += 1;
-
-      // Mouse steering: pointer offset from the canvas centre steers and pitches.
-      if (input.mouseActive) {
-        var mx = (input.mouseX - 0.5) * 2;
-        var my = (input.mouseY - 0.5) * 2;
-        if (Math.abs(mx) > 0.12) turn += mx * 0.9;
-        if (Math.abs(my) > 0.12) pitch -= my * 0.9;
-      }
-
-      input.pitch = Math.max(-1, Math.min(1, pitch));
-      input.turn = Math.max(-1, Math.min(1, turn));
-    }
-
-    function mousePos(e) {
-      var rect = canvas.getBoundingClientRect();
-      var cx = (e.clientX - rect.left) / rect.width;
-      var cy = (e.clientY - rect.top) / rect.height;
-      input.mouseX = Math.max(0, Math.min(1, cx));
-      input.mouseY = Math.max(0, Math.min(1, cy));
-      input.mouseActive = true;
-    }
-
-    function onMouseDown(e) {
-      mousePos(e);
-      input.pressed['Mouse'] = true;
-      input.anyKey = true;
-    }
-
-    function onTouch(e) {
-      if (e.touches && e.touches.length > 0) {
-        var t = e.touches[0];
-        var rect = canvas.getBoundingClientRect();
-        input.mouseX = Math.max(0, Math.min(1, (t.clientX - rect.left) / rect.width));
-        input.mouseY = Math.max(0, Math.min(1, (t.clientY - rect.top) / rect.height));
-        input.mouseActive = true;
-        input.anyKey = true;
-      }
-      if (e.cancelable) e.preventDefault();
-    }
-
-    if (typeof window !== 'undefined' && canvas) {
-      window.addEventListener('keydown', onKeyDown);
-      window.addEventListener('keyup', onKeyUp);
-      canvas.addEventListener('mousemove', mousePos);
-      canvas.addEventListener('mousedown', onMouseDown);
-      canvas.addEventListener('touchstart', onTouch, { passive: false });
-      canvas.addEventListener('touchmove', onTouch, { passive: false });
-    }
-
-    input.poll = poll;
-    input.clearPressed = function () { input.pressed = {}; input.anyKey = false; };
-    return input;
+export function consumePress(input, key) {
+  if (input.pressed.has(key)) {
+    input.pressed.delete(key);
+    return true;
   }
+  return false;
+}
 
-  SKY.input = { createInput: createInput };
-})();
+export function readSteer(input) {
+  const k = input.keys;
+  let pitch = 0;
+  let bank = 0;
+  if (k.has('arrowup') || k.has('w')) pitch += 1;
+  if (k.has('arrowdown') || k.has('s')) pitch -= 1;
+  if (k.has('arrowleft') || k.has('a')) bank -= 1;
+  if (k.has('arrowright') || k.has('d')) bank += 1;
+  // Mouse steer: hold the button and point — the plane chases the cursor.
+  if (input.mouseDown && input.mouseActive) {
+    const tx = (input.mouseX - 0.5) * 2;
+    const ty = (input.mouseY - 0.5) * 2;
+    bank = Math.max(-1, Math.min(1, tx * 1.4));
+    pitch = Math.max(-1, Math.min(1, -ty * 1.4));
+  }
+  return {
+    pitch,
+    bank,
+    throttleUp: k.has('shift'),
+    throttleDown: k.has('control'),
+  };
+}

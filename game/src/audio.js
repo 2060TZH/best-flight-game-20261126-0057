@@ -1,152 +1,130 @@
-// SKYLINE COURIER — DUSK RUN. v2, written from scratch in this session.
-// audio.js — everything is synthesised with WebAudio: no sound files.
-(function () {
-  'use strict';
-  var SKY = globalThis.SKY || (globalThis.SKY = {});
+// Synthesised sound: no audio files, no network. A WebAudio engine hum whose
+// pitch follows the throttle, wind noise, a ring chime, a crash thud and a
+// win arpeggio. Silent until the player first presses a key or clicks.
 
-  function createAudio() {
-    var api = { muted: false, ctx: null, engine: null, wind: null, master: null };
+export function newAudio() {
+  return {
+    ctx: null,
+    muted: false,
+    engine: null,
+    engineGain: null,
+    wind: null,
+    windGain: null,
+    started: false,
+  };
+}
 
-    function ensure() {
-      if (api.ctx) {
-        if (api.ctx.state === 'suspended') api.ctx.resume();
-        return true;
-      }
-      var AC = (typeof window !== 'undefined') && (window.AudioContext || window.webkitAudioContext);
-      if (!AC) return false;
-      try {
-        api.ctx = new AC();
-      } catch (e) {
-        return false;
-      }
-      api.master = api.ctx.createGain();
-      api.master.gain.value = 0.5;
-      api.master.connect(api.ctx.destination);
-
-      // Engine: two detuned saws through a lowpass, pitch follows throttle.
-      var osc1 = api.ctx.createOscillator();
-      osc1.type = 'sawtooth';
-      osc1.frequency.value = 52;
-      var osc2 = api.ctx.createOscillator();
-      osc2.type = 'sawtooth';
-      osc2.frequency.value = 78;
-      var lp = api.ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 320;
-      var eg = api.ctx.createGain();
-      eg.gain.value = 0.0;
-      osc1.connect(lp);
-      osc2.connect(lp);
-      lp.connect(eg);
-      eg.connect(api.master);
-      osc1.start();
-      osc2.start();
-      api.engine = { osc1: osc1, osc2: osc2, lp: lp, gain: eg };
-
-      // Wind: looped noise through a bandpass, gain follows speed.
-      var len = api.ctx.sampleRate * 2;
-      var buf = api.ctx.createBuffer(1, len, api.ctx.sampleRate);
-      var data = buf.getChannelData(0);
-      for (var i = 0; i < len; i += 1) data[i] = Math.random() * 2 - 1;
-      var src = api.ctx.createBufferSource();
-      src.buffer = buf;
-      src.loop = true;
-      var bp = api.ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = 700;
-      bp.Q.value = 0.6;
-      var wg = api.ctx.createGain();
-      wg.gain.value = 0.0;
-      src.connect(bp);
-      bp.connect(wg);
-      wg.connect(api.master);
-      src.start();
-      api.wind = { gain: wg, filter: bp };
-
-      return true;
-    }
-
-    // Call every frame with the live flight state.
-    function update(state) {
-      if (!api.ctx || api.muted) return;
-      var t = api.ctx.currentTime;
-      var thr = state ? state.throttle : 0;
-      var spd = state ? state.speed : 0;
-      if (api.engine) {
-        var f = 46 + thr * 66 + spd * 0.12;
-        api.engine.osc1.frequency.setTargetAtTime(f, t, 0.08);
-        api.engine.osc2.frequency.setTargetAtTime(f * 1.5 + 3, t, 0.08);
-        api.engine.lp.frequency.setTargetAtTime(240 + thr * 700, t, 0.1);
-        api.engine.gain.gain.setTargetAtTime(state && !state.over ? 0.05 + thr * 0.075 : 0.0, t, 0.1);
-      }
-      if (api.wind) {
-        api.wind.gain.gain.setTargetAtTime(Math.max(0, (spd - 60) / 200) * 0.12, t, 0.15);
-        api.wind.filter.frequency.setTargetAtTime(500 + spd * 4, t, 0.15);
-      }
-    }
-
-    function tone(freq, dur, type, vol, when) {
-      if (!api.ctx || api.muted) return;
-      var t = api.ctx.currentTime + (when || 0);
-      var o = api.ctx.createOscillator();
-      o.type = type || 'sine';
-      o.frequency.value = freq;
-      var g = api.ctx.createGain();
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(vol || 0.18, t + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      o.connect(g);
-      g.connect(api.master);
-      o.start(t);
-      o.stop(t + dur + 0.05);
-    }
-
-    function ring() {
-      tone(880, 0.35, 'sine', 0.22, 0);
-      tone(1318, 0.4, 'sine', 0.16, 0.07);
-    }
-
-    function near() {
-      tone(660, 0.2, 'sine', 0.14, 0);
-    }
-
-    function crash() {
-      if (!api.ctx || api.muted) return;
-      var t = api.ctx.currentTime;
-      var len = api.ctx.sampleRate * 0.5;
-      var buf = api.ctx.createBuffer(1, len, api.ctx.sampleRate);
-      var data = buf.getChannelData(0);
-      for (var i = 0; i < len; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-      var src = api.ctx.createBufferSource();
-      src.buffer = buf;
-      var g = api.ctx.createGain();
-      g.gain.value = 0.5;
-      src.connect(g);
-      g.connect(api.master);
-      src.start(t);
-      tone(55, 0.5, 'sine', 0.4, 0);
-    }
-
-    function win() {
-      var notes = [523, 659, 784, 1047];
-      for (var i = 0; i < notes.length; i += 1) tone(notes[i], 0.5, 'triangle', 0.2, i * 0.13);
-    }
-
-    function toggleMute() {
-      api.muted = !api.muted;
-      if (api.master) api.master.gain.value = api.muted ? 0 : 0.5;
-      return api.muted;
-    }
-
-    api.ensure = ensure;
-    api.update = update;
-    api.ring = ring;
-    api.near = near;
-    api.crash = crash;
-    api.win = win;
-    api.toggleMute = toggleMute;
-    return api;
+export function ensureAudio(a) {
+  if (a.ctx || a.muted) return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    a.ctx = new Ctx();
+    // Engine: two detuned saws through a low-pass filter.
+    a.engineGain = a.ctx.createGain();
+    a.engineGain.gain.value = 0.0;
+    const filter = a.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 420;
+    const o1 = a.ctx.createOscillator();
+    o1.type = 'sawtooth';
+    o1.frequency.value = 55;
+    const o2 = a.ctx.createOscillator();
+    o2.type = 'sawtooth';
+    o2.frequency.value = 82.5;
+    o1.connect(filter);
+    o2.connect(filter);
+    filter.connect(a.engineGain);
+    a.engineGain.connect(a.ctx.destination);
+    o1.start();
+    o2.start();
+    a.engine = [o1, o2];
+    // Wind: looped filtered noise.
+    const len = a.ctx.sampleRate * 2;
+    const buf = a.ctx.createBuffer(1, len, a.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    const src = a.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const windFilter = a.ctx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.value = 900;
+    windFilter.Q.value = 0.6;
+    a.windGain = a.ctx.createGain();
+    a.windGain.gain.value = 0.0;
+    src.connect(windFilter);
+    windFilter.connect(a.windGain);
+    a.windGain.connect(a.ctx.destination);
+    src.start();
+    a.wind = src;
+    a.started = true;
+  } catch (err) {
+    a.ctx = null;
   }
+}
 
-  SKY.audio = { createAudio: createAudio };
-})();
+export function updateEngineSound(a, throttle, speed, flying) {
+  if (!a.ctx || a.muted) return;
+  const t = a.ctx.currentTime;
+  const level = flying ? 0.05 + throttle * 0.06 : 0.0;
+  a.engineGain.gain.setTargetAtTime(level, t, 0.1);
+  a.engine[0].frequency.setTargetAtTime(48 + throttle * 70, t, 0.1);
+  a.engine[1].frequency.setTargetAtTime(72 + throttle * 105, t, 0.1);
+  a.windGain.gain.setTargetAtTime(flying ? speed / 260 * 0.05 : 0, t, 0.2);
+}
+
+function blip(a, freq, dur, type, vol, when = 0) {
+  if (!a.ctx || a.muted) return;
+  const t = a.ctx.currentTime + when;
+  const o = a.ctx.createOscillator();
+  const g = a.ctx.createGain();
+  o.type = type;
+  o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g);
+  g.connect(a.ctx.destination);
+  o.start(t);
+  o.stop(t + dur + 0.05);
+}
+
+export function ringSound(a) {
+  blip(a, 880, 0.35, 'sine', 0.22);
+  blip(a, 1318, 0.4, 'sine', 0.18, 0.07);
+  blip(a, 1760, 0.5, 'sine', 0.12, 0.14);
+}
+
+export function crashSound(a) {
+  if (!a.ctx || a.muted) return;
+  const t = a.ctx.currentTime;
+  const o = a.ctx.createOscillator();
+  const g = a.ctx.createGain();
+  o.type = 'square';
+  o.frequency.setValueAtTime(160, t);
+  o.frequency.exponentialRampToValueAtTime(40, t + 0.5);
+  g.gain.setValueAtTime(0.3, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
+  o.connect(g);
+  g.connect(a.ctx.destination);
+  o.start(t);
+  o.stop(t + 0.65);
+}
+
+export function winSound(a) {
+  [523, 659, 784, 1046].forEach((f, i) => blip(a, f, 0.5, 'triangle', 0.2, i * 0.12));
+}
+
+export function clickSound(a) {
+  blip(a, 660, 0.08, 'sine', 0.12);
+}
+
+export function toggleMute(a) {
+  a.muted = !a.muted;
+  if (a.ctx) {
+    if (a.muted) {
+      a.engineGain.gain.value = 0;
+      a.windGain.gain.value = 0;
+    }
+  }
+  return a.muted;
+}

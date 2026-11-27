@@ -1,113 +1,140 @@
-// SKYLINE COURIER — DUSK RUN. v2, written from scratch in this session.
-// main.js — the game loop and the screen state machine.
-(function () {
-  'use strict';
-  var SKY = globalThis.SKY || (globalThis.SKY = {});
-  var C = SKY.CONFIG;
-  var W = SKY.world;
+// The main loop: state machine, input wiring, sound wiring and the frame.
+// One clear job: own the loop and nothing else. The rules live in physics,
+// the city in city.js, the picture in render.js, the sound in audio.js.
 
-  function boot() {
-    var params = new URLSearchParams(window.location.search);
-    var seed = parseInt(params.get('seed') || '1', 10) || 1;
-    var shot = params.get('shot');
+import { GAME } from './config.js';
+import { buildCity } from './city.js';
+import { newFlight, resetFlight, respawn, stepFlight } from './physics.js';
+import { drawFrame, newRenderer } from './render.js';
+import { attachInput, consumePress, newInput, readSteer } from './input.js';
+import {
+  crashSound,
+  ensureAudio,
+  newAudio,
+  ringSound,
+  toggleMute,
+  updateEngineSound,
+  winSound,
+  clickSound,
+} from './audio.js';
+import { applyShotPose, autopilotSteer, simulate } from './shots.js';
 
-    var canvas = document.getElementById('game');
-    var ctx = canvas.getContext('2d');
-    canvas.width = C.VIEW_W;
-    canvas.height = C.VIEW_H;
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+canvas.width = GAME.canvasW;
+canvas.height = GAME.canvasH;
 
-    var world = W.createWorld(seed);
-    var audio = SKY.audio.createAudio();
-    var input = SKY.input.createInput(canvas);
+const city = buildCity();
+const flight = newFlight();
+const renderer = newRenderer();
+const input = newInput();
+const audio = newAudio();
+attachInput(input, canvas);
 
-    var state = W.newGame(world);
-    var screen = 'title';
-    var time = 0;
-    var last = performance.now();
-    var shotDone = false;
+// Test hook: live play-tests read the flight state through this.
+window.__skyline = { flight, city };
 
-    // Screenshot mode: render one posed frame and stop.
-    if (shot) {
-      var pose = SKY.shots.poseFor(world, shot);
-      state = pose.state;
-      screen = pose.screen;
-      SKY.render.render(ctx, world, state, screen, 3.2);
-      window.__shotDone = true;
-      window.__game = { world: world, state: state, screen: screen };
-      return;
-    }
+const params = new URLSearchParams(window.location.search);
+const shot = params.get('shot');
+const seed = Number(params.get('seed') || 1);
+void seed;
 
-    function startGame() {
-      state = W.newGame(world);
-      screen = 'play';
-      audio.ensure();
-      W.setMessage(state, 'THROTTLE UP — LIFT OFF AT 95 KT', 3);
-    }
+let frozen = false;
+let last = performance.now();
+let lastRingCount = 0;
+let lastState = flight.state;
 
-    function handleEvents(events) {
-      for (var i = 0; i < events.length; i += 1) {
-        var e = events[i];
-        if (e.type === 'ring') audio.ring();
-        else if (e.type === 'near') audio.near();
-        else if (e.type === 'crash') audio.crash();
-        else if (e.type === 'win') audio.win();
-        if (e.type === 'win') screen = 'win';
-        else if (e.type === 'lose') screen = 'over';
-      }
-    }
-
-    function frame(now) {
-      var dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
-      time += dt;
-      input.poll();
-
-      // Edge-triggered keys.
-      if (input.pressed['Space'] || input.pressed['Enter'] || input.pressed['Mouse']) {
-        audio.ensure();
-        if (screen === 'title') startGame();
-        else if (screen === 'play') screen = 'pause';
-        else if (screen === 'pause') screen = 'play';
-        else if (screen === 'help') screen = 'play';
-        else if (screen === 'win' || screen === 'over') startGame();
-      }
-      if (input.pressed['KeyR']) {
-        if (screen !== 'title') startGame();
-      }
-      if (input.pressed['KeyH']) {
-        if (screen === 'play') screen = 'help';
-        else if (screen === 'help') screen = 'play';
-      }
-      if (input.pressed['KeyM']) {
-        audio.ensure();
-        audio.toggleMute();
-      }
-      if (input.pressed['Escape']) {
-        if (screen === 'play') screen = 'pause';
-        else if (screen === 'pause') screen = 'play';
-      }
-      input.clearPressed();
-
-      if (screen === 'play') {
-        var events = W.stepGame(world, state, input, dt);
-        handleEvents(events);
-        audio.update(state);
-      }
-
-      SKY.render.render(ctx, world, state, screen, time);
-      window.__game = { world: world, state: state, screen: screen };
-      if (!shotDone) requestAnimationFrame(frame);
-    }
-
-    window.__game = { world: world, state: state, screen: screen };
-    requestAnimationFrame(frame);
+// A screenshot pose: set it up, fly the real rules forward, then freeze.
+if (shot) {
+  const posed = applyShotPose(flight, city, shot);
+  if (posed) {
+    if (shot === 'play') simulate(flight, city, (s, dt) => stepFlight(flight, city, s, dt), 0.8);
+    frozen = true;
   }
+}
 
-  if (typeof document !== 'undefined') {
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', boot);
-    } else {
-      boot();
+function startFlying() {
+  ensureAudio(audio);
+  clickSound(audio);
+  if (flight.state === 'title' || flight.state === 'lost') {
+    resetFlight(flight);
+    city.rings.forEach((r) => {
+      r.passed = false; r.done = false;
+      r.burst = 0;
+    });
+  }
+  if (flight.state === 'crashed') {
+    if (flight.lives > 0) respawn(flight, city);
+    else {
+      resetFlight(flight);
+      city.rings.forEach((r) => {
+        r.passed = false; r.done = false;
+        r.burst = 0;
+      });
     }
   }
-})();
+  flight.state = 'flying';
+  flight.paused = false;
+  flight.help = false;
+}
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+
+  if (consumePress(input, ' ')) {
+    ensureAudio(audio);
+    if (flight.state === 'flying') {
+      flight.paused = !flight.paused;
+    } else if (!flight.paused) {
+      startFlying();
+    }
+  }
+  if (consumePress(input, 'click')) {
+    ensureAudio(audio);
+    if (flight.state !== 'flying' && !flight.paused) startFlying();
+  }
+  if (consumePress(input, 'r')) {
+    ensureAudio(audio);
+    resetFlight(flight);
+    city.rings.forEach((r) => {
+      r.passed = false; r.done = false;
+      r.burst = 0;
+    });
+    flight.state = 'flying';
+    flight.paused = false;
+  }
+  if (consumePress(input, 'h')) {
+    flight.help = !flight.help;
+    if (flight.state === 'flying') flight.paused = flight.help;
+  }
+  if (consumePress(input, 'm')) {
+    ensureAudio(audio);
+    toggleMute(audio);
+  }
+
+  if (!frozen && !flight.paused && !flight.help) {
+    const steer = readSteer(input);
+    const before = flight.ringsPassed;
+    stepFlight(flight, city, steer, dt);
+    if (flight.ringsPassed > before) ringSound(audio);
+    if (flight.state === 'crashed' && lastState !== 'crashed') crashSound(audio);
+    if (flight.state === 'won' && lastState !== 'won') winSound(audio);
+    lastState = flight.state;
+    lastRingCount = flight.ringsPassed;
+  }
+  if (!frozen) {
+    updateEngineSound(audio, flight.throttle, flight.speed, flight.state === 'flying');
+  }
+
+  drawFrame(ctx, renderer, flight, city, frozen ? 0 : dt);
+  if (!frozen) requestAnimationFrame(frame);
+}
+
+// Keep the autopilot import honest: it steers the screenshot poses, and the
+// live game uses the player's own stick. Exposed for the physics test.
+export function autopilotForTest() {
+  return autopilotSteer(flight, city);
+}
+
+requestAnimationFrame(frame);
